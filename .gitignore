@@ -1,0 +1,8 @@
+Library/
+Temp/
+Logs/
+obj/
+.vs/
+.DS_Store
+Assets/Vespera/Custom Themes/
+Assets/Vespera Outputs/
