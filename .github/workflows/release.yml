@@ -1,0 +1,56 @@
+name: Publish Vespera release
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'dist/**'
+      - 'index.json'
+      - 'Packages/dev.ksyusha.vespera/package.json'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: vespera-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate build and list release files
+        id: build
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, hashlib, zipfile, tarfile
+          from pathlib import Path
+          root=Path('Packages/dev.ksyusha.vespera')
+          manifest=json.loads((root/'package.json').read_text())
+          name=manifest['name']
+          version=manifest['version']
+          zip_path=Path(f'dist/{name}-{version}.zip')
+          unity_path=Path(f'dist/Vespera-Sky-Studio-{version}.unitypackage')
+          listing=json.loads(Path('index.json').read_text())['packages'][name]['versions'][version]
+          assert hashlib.sha256(zip_path.read_bytes()).hexdigest()==listing['zipSHA256']
+          with zipfile.ZipFile(zip_path) as z:
+              assert z.testzip() is None
+              for p in root.rglob('*'):
+                  if p.is_file(): assert z.read(p.relative_to(root).as_posix())==p.read_bytes()
+          with tarfile.open(unity_path) as t:
+              assert any(m.name.endswith('/pathname') for m in t.getmembers())
+          print(f'version={version}')
+          print(f'zip={zip_path}')
+          print(f'unitypackage={unity_path}')
+          PY
+      - name: Create versioned release if missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.build.outputs.version }}
+          ZIP: ${{ steps.build.outputs.zip }}
+          UNITYPACKAGE: ${{ steps.build.outputs.unitypackage }}
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Release already exists. Increment package version for the next release."
+          else
+            gh release create "v$VERSION" "$ZIP" "$UNITYPACKAGE" --target "$GITHUB_SHA" --title "Vespera Sky Studio v$VERSION" --notes-file Packages/dev.ksyusha.vespera/CHANGELOG.md
+          fi
